@@ -104,5 +104,38 @@ function patchIosExpoModulesJSI() {
   )
 }
 
+function patchAndroidReactNativeSvg() {
+  const packageDir = resolvePackageDir(
+    mobileRequire,
+    'react-native-svg/package.json'
+  )
+  const version = readJson(resolve(packageDir, 'package.json')).version
+  const sourceFile = resolve(packageDir, 'android/src/main/jni/rnsvg.cpp')
+  const original = readFileSync(sourceFile, 'utf8')
+
+  if (!original.includes('cachedMethodId')) {
+    console.log(
+      `[patch-mobile-deps] react-native-svg@${version} 无需修补 Android JNI 废弃调用`
+    )
+    return
+  }
+
+  const patched = original
+    .replace(/^ {2}static jmethodID cachedMethodId = nullptr;\n/gm, '')
+    .replace(/, args, count, cachedMethodId\);/g, ', args, count);')
+
+  if (patched.includes('cachedMethodId')) {
+    throw new Error(
+      `未能修补 ${sourceFile} 中已废弃的 invokeJavaMethod cachedMethodId 参数`
+    )
+  }
+
+  writeFileSync(sourceFile, patched)
+  console.log(
+    `[patch-mobile-deps] 已修补 react-native-svg@${version} Android JNI 的废弃 invokeJavaMethod 调用`
+  )
+}
+
 patchAndroidCookies()
 patchIosExpoModulesJSI()
+patchAndroidReactNativeSvg()

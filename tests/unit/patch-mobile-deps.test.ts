@@ -21,6 +21,9 @@ function readPatchedFiles() {
   const jsiDir = realpathSync(
     dirname(expoRequire.resolve('expo-modules-jsi/package.json'))
   )
+  const svgDir = realpathSync(
+    dirname(mobileRequire.resolve('react-native-svg/package.json'))
+  )
 
   return {
     cookieGradle: readFileSync(
@@ -32,6 +35,10 @@ function readPatchedFiles() {
         jsiDir,
         'apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift'
       ),
+      'utf8'
+    ),
+    svgJni: readFileSync(
+      resolve(svgDir, 'android/src/main/jni/rnsvg.cpp'),
       'utf8'
     )
   }
@@ -52,8 +59,11 @@ describe('patch-mobile-deps', () => {
     expect(firstPass.jsiSource).toContain(
       'UncheckedSendable(buffer.baseAddress!)'
     )
+    expect(firstPass.svgJni).not.toContain('cachedMethodId')
+    expect(firstPass.svgJni).toContain('invokeJavaMethod(')
     expect(secondPass).toEqual(firstPass)
     expect(secondOutput).toContain('无需修补 Android 仓库配置')
     expect(secondOutput).toContain('已包含 Swift 并发修复')
+    expect(secondOutput).toContain('无需修补 Android JNI 废弃调用')
   })
 })
