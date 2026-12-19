@@ -26,6 +26,7 @@
     "dist:win": "npm run build && electron-builder --win --x64 --publish always",
     "mobile:typecheck": "pnpm --filter @neteasehub/mobile typecheck",
     "mobile:sync-assets": "node scripts/sync-mobile-runtime-assets.mjs",
+    "mobile:patch-deps": "node scripts/patch-mobile-deps.mjs",
     "mobile:prebuild": "pnpm mobile:sync-assets && pnpm --filter @neteasehub/mobile prebuild",
     "mobile:prebuild:ios": "pnpm --filter @neteasehub/mobile prebuild:ios",
     "mobile:prebuild:android": "pnpm --filter @neteasehub/mobile prebuild:android",
