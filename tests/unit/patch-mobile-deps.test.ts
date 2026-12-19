@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -65,5 +65,42 @@ describe('patch-mobile-deps', () => {
     expect(secondOutput).toContain('无需修补 Android 仓库配置')
     expect(secondOutput).toContain('已包含 Swift 并发修复')
     expect(secondOutput).toContain('无需修补 Android JNI 废弃调用')
+  })
+
+  it('removes the removed fabricEnabled reference from generated MainActivity', () => {
+    const fixture = `package com.huangxd.neteasehub.mobile
+
+import com.facebook.react.ReactActivity
+import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
+import com.facebook.react.defaults.DefaultReactActivityDelegate
+
+class MainActivity : ReactActivity() {
+  override fun createReactActivityDelegate(): ReactActivityDelegate {
+    return ReactActivityDelegateWrapper(
+          this,
+          BuildConfig.IS_NEW_ARCHITECTURE_ENABLED,
+          object : DefaultReactActivityDelegate(
+              this,
+              mainComponentName,
+              fabricEnabled
+          ){})
+  }
+}
+`
+    const scriptUrl = JSON.stringify(pathToFileURL(script).href)
+    const output = execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { patchMainActivitySource } from ${scriptUrl}; process.stdout.write(patchMainActivitySource(${JSON.stringify(fixture)}))`
+      ],
+      { cwd: root, encoding: 'utf8' }
+    )
+
+    expect(output).not.toContain('fabricEnabled')
+    expect(output).toContain(
+      'object : DefaultReactActivityDelegate(\n              this,\n              mainComponentName\n          ){}'
+    )
   })
 })

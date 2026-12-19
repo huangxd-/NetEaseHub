@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -136,6 +136,64 @@ function patchAndroidReactNativeSvg() {
   )
 }
 
-patchAndroidCookies()
-patchIosExpoModulesJSI()
-patchAndroidReactNativeSvg()
+export function patchMainActivitySource(source) {
+  return source
+    .replace(
+      /^import com\.facebook\.react\.defaults\.DefaultNewArchitectureEntryPoint\.fabricEnabled\r?\n/m,
+      ''
+    )
+    .replace(
+      /(object\s*:\s*DefaultReactActivityDelegate\(\s*this,\s*mainComponentName)\s*,\s*fabricEnabled(\s*\))/m,
+      '$1$2'
+    )
+}
+
+function patchAndroidMainActivity() {
+  const appJson = readJson(resolve(root, 'apps/mobile/app.json'))
+  const packageName = appJson.expo?.android?.package
+  if (!packageName) {
+    console.log('[patch-mobile-deps] app.json 未配置 Android package，跳过 MainActivity 修补')
+    return
+  }
+
+  const mainActivity = resolve(
+    root,
+    'apps/mobile/android/app/src/main/java',
+    ...packageName.split('.'),
+    'MainActivity.kt'
+  )
+
+  if (!existsSync(mainActivity)) {
+    console.log('[patch-mobile-deps] 未生成 Android MainActivity.kt，跳过 RN 0.89 兼容修补')
+    return
+  }
+
+  const original = readFileSync(mainActivity, 'utf8')
+  const patched = patchMainActivitySource(original)
+
+  if (patched === original) {
+    if (
+      original.includes(
+        'DefaultNewArchitectureEntryPoint.fabricEnabled'
+      ) ||
+      /\bmainComponentName\s*,\s*fabricEnabled\b/.test(original)
+    ) {
+      throw new Error(
+        `未能修补 ${mainActivity} 中 RN 0.89 已移除的 fabricEnabled 引用`
+      )
+    }
+    console.log('[patch-mobile-deps] Android MainActivity.kt 无需修补 fabricEnabled')
+    return
+  }
+
+  writeFileSync(mainActivity, patched)
+  console.log('[patch-mobile-deps] 已修补 Android MainActivity.kt 的 RN 0.89 fabricEnabled 引用')
+}
+
+const entry = process.argv[1] ? resolve(process.argv[1]) : ''
+if (entry === fileURLToPath(import.meta.url)) {
+  patchAndroidCookies()
+  patchIosExpoModulesJSI()
+  patchAndroidReactNativeSvg()
+  patchAndroidMainActivity()
+}
