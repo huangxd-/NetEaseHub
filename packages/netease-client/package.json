@@ -1,0 +1,19 @@
+{
+  "name": "@neteasehub/netease-client",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@neteasehub/core": "workspace:*",
+    "@neteasehub/shared": "workspace:*",
+    "node-forge": "^1.3.1"
+  },
+  "devDependencies": {
+    "@types/node-forge": "^1.3.11"
+  }
+}

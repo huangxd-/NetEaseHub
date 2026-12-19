@@ -4,7 +4,8 @@ import { resolve } from 'node:path'
 export default defineConfig({
   resolve: {
     alias: {
-      '@shared': resolve('src/shared')
+      '@shared': resolve('packages/shared/src'),
+      '@core': resolve('packages/core/src')
     }
   },
   test: {

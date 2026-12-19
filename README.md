@@ -1,6 +1,6 @@
 # NetEaseHub
 
-网易云音乐云盘上传中心，支持 macOS 与 Windows。
+网易云音乐云盘上传中心，支持 macOS、Windows、iOS 与 Android。
 
 NetEaseHub 把「找歌 → 试听确认版本 → 整理标签 → 批量上传到网易云云盘」放在一个桌面应用里。应用内置酷我、酷狗、QQ 音乐、网易云音乐、咪咕音乐的歌曲、专辑、歌单与歌手搜索，并兼容洛雪音乐助手的自定义音源脚本，由脚本负责解析实际音频地址。
 
@@ -42,6 +42,9 @@ NetEaseHub 把「找歌 → 试听确认版本 → 整理标签 → 批量上传
 - `@neteasecloudmusicapienhanced/api`
 - `music-metadata`（读写音频标签）
 - Zustand + TanStack Query
+- Expo SDK 58 + React Native 0.89（移动端）
+
+桌面端与移动端共享 `packages/shared`、`packages/core`、`packages/netease-client`、`packages/source-runtime` 与 `packages/tag-writer`，登录态、设置和任务各自保存在本机，不做跨端同步。
 
 ## 开发
 
@@ -65,6 +68,8 @@ pnpm lint
 pnpm test
 pnpm test:e2e
 pnpm build
+pnpm mobile:typecheck
+pnpm mobile:export
 ```
 
 端到端测试使用 Playwright Electron，首次运行需要先生成 `out/` 构建产物。
@@ -98,11 +103,50 @@ pnpm pack:win
 
 配置 Apple Developer 或 Windows 代码签名证书后，可进一步启用系统签名、公证和 electron-updater 自动更新。
 
+## 移动端（iOS / Android）
+
+移动端是独立的 Expo 应用，位于 `apps/mobile`，功能与桌面端对齐：扫码登录、五平台歌曲/专辑/歌单/歌手检索、洛雪兼容音源、60 秒试听、标签写入、上传队列、云盘管理与曲目匹配。
+
+登录弹窗提供「扫码登录」与「Cookie 登录」两个入口。扫码请求会携带与桌面端一致的设备指纹 Cookie；如果网易云仍返回扫码风控（`8821`），应用会提示改用 Cookie 登录。Cookie 登录可直接粘贴浏览器中 `music.163.com` 的完整 Cookie，或只粘贴 `MUSIC_U` 的值，凭证只保存在系统 Keychain / Keystore。
+
+环境要求：
+
+- Node.js 24+
+- pnpm 11+
+- iOS：Xcode 26+ 与 CocoaPods
+- Android：JDK 17+ 与 Android SDK（API 29+）
+
+```bash
+# 生成原生工程（不提交 ios/ 与 android/）
+pnpm mobile:prebuild
+
+# iOS 模拟器
+pnpm mobile:ios:sim
+
+# Android 调试包 / Release APK
+pnpm mobile:android:debug
+pnpm mobile:android:release
+```
+
+本地产物：
+
+- iOS：`apps/mobile/ios/build/simulator/Build/Products/Release-iphonesimulator/NetEaseHub.app`
+- Android：`apps/mobile/android/app/build/outputs/apk/release/app-release.apk`
+
+当前没有 Apple / Expo 账号，因此只交付 iOS 模拟器构建与可侧载 Android APK：
+
+- iOS 真机需要 Xcode 免费 provisioning 手动安装；TestFlight 暂未启用
+- Android Release 使用调试签名，可直接安装，但不用于商店发布
+- `apps/mobile/eas.json` 已预留 development / preview / production 配置，账号与签名 secrets 就绪后可启用 EAS 构建
+
+移动端上传只在前台执行，进入后台会暂停队列，回到前台自动恢复。移动端与桌面端使用各自的本地数据库、Keychain / Keystore 登录凭证和设置。
+
 ## 真实账号冒烟清单
 
 发布前使用自己的网易云账号和可信音源脚本验证：
 
 - 扫码登录、重启后登录态恢复、退出登录
+- 扫码被风控时使用 Cookie 登录，无效 Cookie 有明确错误提示
 - MP3 与 FLAC 上传，中文标题/歌手/专辑
 - 封面、歌词写入后下载文件复核标签
 - 五个平台搜索、专辑和公开歌单解析
@@ -138,6 +182,8 @@ LRCLIB 默认启用，只写入 `syncedLyrics` 中带 `[mm:ss]` 时间轴的 LRC
 
 自定义接口可能包含访问密钥，应用不会把完整接口 URL 或查询参数写入日志。
 
+写标签时按格式区分歌词字段：MP3/AAC 同时写入 `USLT`、`SYLT` 和网易云读取的 `TXXX:LYRICS`，FLAC/Ogg 写入 `LYRICS`，M4A 写入 `©lyr`。网易云网盘对未匹配曲目只展示文件内嵌的同步歌词，因此歌词必须带 `[mm:ss]` 时间轴；已上传但缺少歌词的文件无法补写，需要删除后重新上传。
+
 ## 网易云云盘元数据限制
 
 网易云云盘完成上传接口只接收：
@@ -151,14 +197,54 @@ LRCLIB 默认启用，只写入 `syncedLyrics` 中带 `[mm:ss]` 时间轴的 LRC
 1. 使用「云盘匹配」绑定到网易云曲目，由网易云曲目信息更新显示字段
 2. 或删除后重新上传
 
+## 发布与版本
+
+版本号以根 `package.json` 为唯一来源，`apps/mobile/package.json` 和
+`apps/mobile/app.json` 的 `expo.version` 必须与之一致。可用以下命令校验：
+
+```bash
+pnpm version:check
+```
+
+推送到 `main` 后，GitHub Actions 会自动执行：
+
+1. 运行 `typecheck`、`mobile:typecheck`、`lint`、`test`、`build` 等校验
+2. 若当前版本对应的 `vX.Y.Z` tag 尚不存在，则自动创建 tag，并并行构建
+   macOS（arm64 + x64）、Windows、iOS、Android 四端安装包
+3. 自动生成中文 Release notes 并创建 GitHub Release
+
+版本号未变化时只运行 CI 校验，不打包、不打 tag、不发布。也可以手动推送 tag
+触发发布，tag 必须与根 `package.json` 版本一致：
+
+```bash
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+Release notes 默认根据 `git log` 生成，按 feat/fix/其他变更分组。若根目录存在
+`RELEASE_NOTES.md`，则以其内容作为发布正文，覆盖自动生成结果。
+
+### 安装包说明
+
+- macOS：未签名，首次打开可能被 Gatekeeper 拦截，需右键「打开」或在「系统设置 →
+  隐私与安全性」中允许
+- Windows：未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」
+- iOS：提供未签名 `.ipa`，需使用 AltStore、Sideloadly 等工具自签安装
+- Android：提供可直接侧载的 `.apk`
+
 ## 目录结构
 
 ```text
-src/main       Electron 主进程、网易云 API、平台检索、音源运行时、上传队列
-src/preload    IPC 桥、洛雪音源运行时 preload
-src/renderer   React 界面
-src/shared     共享类型、校验、工具函数
-tests          单元测试与 Playwright Electron 测试
+src/main           Electron 主进程、网易云 API、IPC 与上传队列
+src/preload        IPC 桥、洛雪音源运行时 preload
+src/renderer       React 界面
+apps/mobile        Expo iOS / Android 应用
+packages/shared    跨端类型、校验、匹配与工具函数
+packages/core      五平台检索、歌词/封面、云盘与自动匹配
+packages/netease-client  移动端网易云接口客户端
+packages/source-runtime  洛雪 v2 运行时协议
+packages/tag-writer      六种音频格式标签写入
+tests              单元测试与 Playwright Electron 测试
 ```
 
 ## 许可证

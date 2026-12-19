@@ -1,0 +1,55 @@
+{
+  "expo": {
+    "name": "NetEaseHub",
+    "slug": "neteasehub-mobile",
+    "version": "0.3.0",
+    "orientation": "portrait",
+    "scheme": "neteasehub",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0d0a0d"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.huangxd.neteasehub.mobile",
+      "deploymentTarget": "16.4",
+      "infoPlist": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      },
+      "buildNumber": "2"
+    },
+    "android": {
+      "package": "com.huangxd.neteasehub.mobile",
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#0d0a0d"
+      },
+      "usesCleartextTraffic": true
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "deploymentTarget": "16.4"
+          },
+          "android": {
+            "minSdkVersion": 29,
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36
+          }
+        }
+      ],
+      "expo-secure-store",
+      "expo-audio",
+      "./plugins/withAppDelegateSourceURLFix"
+    ]
+  }
+}

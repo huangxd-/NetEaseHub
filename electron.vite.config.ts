@@ -4,7 +4,8 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 const sharedAlias = {
-  '@shared': resolve('src/shared'),
+  '@shared': resolve('packages/shared/src'),
+  '@core': resolve('packages/core/src'),
   '@renderer': resolve('src/renderer/src')
 }
 

@@ -4,17 +4,128 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号（留空则使用 package.json，例如 0.3.0）"
+        required: false
+        type: string
+      tag:
+        description: "Tag 名称（留空则根据版本生成，例如 v0.3.0）"
+        required: false
+        type: string
+      ref:
+        description: "要构建的 commit SHA（留空则使用当前 ref）"
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        description: "版本号"
+        required: true
+        type: string
+      tag:
+        description: "Tag 名称"
+        required: true
+        type: string
+      ref:
+        description: "要构建的 commit SHA"
+        required: false
+        type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node scripts/version.ts --version)"
+          VERSION="${VERSION#v}"
+          if [ -n "${INPUT_VERSION:-}" ] && [ "${INPUT_VERSION#v}" != "$VERSION" ]; then
+            echo "::error::输入版本 ${INPUT_VERSION} 与仓库版本 $VERSION 不一致"
+            exit 1
+          fi
+          if [ -n "${INPUT_TAG:-}" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${VERSION}"
+          fi
+          if [ "$TAG" != "v${VERSION}" ]; then
+            echo "::error::Tag $TAG 与仓库版本 $VERSION 不一致（期望 v${VERSION}）"
+            exit 1
+          fi
+          node scripts/release-notes.ts --version "$VERSION" --tag "$TAG" --repo "$GITHUB_REPOSITORY" --out release-notes.md
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "Tag $TAG 已存在，跳过创建"
+          else
+            git tag "$TAG"
+            git push origin "refs/tags/$TAG"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  verify:
+    needs: prepare
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm version:check
+      - run: pnpm typecheck
+      - run: pnpm mobile:typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+
   build-mac:
+    needs:
+      - prepare
+      - verify
     runs-on: macos-15
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -24,17 +135,31 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm pack:mac
+      - name: Collect macOS artifacts
+        run: |
+          mkdir -p dist-artifacts
+          cp release/*.dmg dist-artifacts/
+          cp release/*.zip dist-artifacts/
+          cp release/*.blockmap dist-artifacts/
+          cp release/latest-mac.yml dist-artifacts/
+          ls -lh dist-artifacts
       - uses: actions/upload-artifact@v4
         with:
           name: mac-artifacts
-          path: release/**
+          path: dist-artifacts/*
+          if-no-files-found: error
 
   build-win:
+    needs:
+      - prepare
+      - verify
     runs-on: windows-latest
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -44,23 +169,155 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm pack:win
+      - name: Collect Windows artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-artifacts | Out-Null
+          Copy-Item release/*.exe dist-artifacts/
+          if (Test-Path release/*.blockmap) { Copy-Item release/*.blockmap dist-artifacts/ }
+          Copy-Item release/latest.yml dist-artifacts/
+          Get-ChildItem dist-artifacts
       - uses: actions/upload-artifact@v4
         with:
           name: win-artifacts
-          path: release/**
+          path: dist-artifacts/*
+          if-no-files-found: error
+
+  build-ios:
+    needs:
+      - prepare
+      - verify
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm mobile:prebuild:ios
+      - name: Install CocoaPods dependencies
+        run: |
+          cd apps/mobile/ios
+          pod install
+      - name: Build unsigned iOS app
+        run: |
+          cd apps/mobile/ios
+          xcodebuild -workspace NetEaseHub.xcworkspace -scheme NetEaseHub \
+            -configuration Release -sdk iphoneos -arch arm64 \
+            -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          APP="apps/mobile/ios/build/device/Build/Products/Release-iphoneos/NetEaseHub.app"
+          test -d "$APP"
+          rm -rf Payload "NetEaseHub-${VERSION}-ios-unsigned.ipa"
+          mkdir -p Payload
+          ditto "$APP" "Payload/NetEaseHub.app"
+          zip -qry "NetEaseHub-${VERSION}-ios-unsigned.ipa" Payload
+          rm -rf Payload
+          ls -lh "NetEaseHub-${VERSION}-ios-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-artifacts
+          path: NetEaseHub-${{ needs.prepare.outputs.version }}-ios-unsigned.ipa
+          if-no-files-found: error
+
+  build-android:
+    needs:
+      - prepare
+      - verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm mobile:prebuild:android
+      - name: Build release APK
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Collect Android APK
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
+            "NetEaseHub-${VERSION}-android.apk"
+          ls -lh "NetEaseHub-${VERSION}-android.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: NetEaseHub-${{ needs.prepare.outputs.version }}-android.apk
+          if-no-files-found: error
 
   publish:
     needs:
+      - prepare
       - build-mac
       - build-win
+      - build-ios
+      - build-android
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: release-notes
+          path: notes
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-artifacts"
           path: artifacts
+          merge-multiple: true
+      - name: Validate release assets
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          missing=0
+          for file in \
+            "NetEaseHub-${VERSION}-arm64.dmg" \
+            "NetEaseHub-${VERSION}.dmg" \
+            "NetEaseHub-${VERSION}-arm64-mac.zip" \
+            "NetEaseHub-${VERSION}-mac.zip" \
+            "NetEaseHub-Setup-${VERSION}.exe" \
+            "NetEaseHub-${VERSION}-ios-unsigned.ipa" \
+            "NetEaseHub-${VERSION}-android.apk" \
+            "latest-mac.yml" \
+            "latest.yml"; do
+            if [ ! -f "artifacts/$file" ]; then
+              echo "::error::缺少发布产物 $file"
+              missing=1
+            fi
+          done
+          if [ "$missing" != "0" ]; then
+            exit 1
+          fi
+          ls -lh artifacts
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: NetEaseHub ${{ needs.prepare.outputs.tag }}
+          body_path: notes/release-notes.md
           draft: false
           prerelease: false
-          generate_release_notes: true
-          files: artifacts/**/*
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: artifacts/*

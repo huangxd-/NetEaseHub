@@ -15,7 +15,8 @@
     ],
     "baseUrl": ".",
     "paths": {
-      "@shared/*": ["src/shared/*"]
+      "@shared/*": ["packages/shared/src/*"],
+      "@core/*": ["packages/core/src/*"]
     }
   },
   "include": [
@@ -23,7 +24,12 @@
     "vitest.config.ts",
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
-    "src/shared/**/*.ts",
+    "packages/shared/src/**/*.ts",
+    "packages/core/src/**/*.ts",
+    "packages/netease-client/src/**/*.ts",
+    "packages/source-runtime/src/**/*.ts",
+    "packages/tag-writer/src/**/*.ts",
+    "scripts/**/*.ts",
     "tests/unit/**/*.ts",
     "tests/integration/**/*.ts"
   ]

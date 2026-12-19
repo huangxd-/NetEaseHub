@@ -13,3 +13,7 @@ coverage/
 .env
 .env.*
 !.env.example
+apps/mobile/ios/
+apps/mobile/android/
+apps/mobile/.expo/
+apps/mobile/dist/

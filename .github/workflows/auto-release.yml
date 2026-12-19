@@ -1,0 +1,65 @@
+name: Auto Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release-main
+  cancel-in-progress: false
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      changed: ${{ steps.version.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          OUTPUT_FILE="$(mktemp)"
+          node scripts/version.ts --auto > "$OUTPUT_FILE"
+          cat "$OUTPUT_FILE"
+          VERSION="$(grep '^version=' "$OUTPUT_FILE" | cut -d= -f2-)"
+          TAG="$(grep '^tag=' "$OUTPUT_FILE" | cut -d= -f2-)"
+          TAG_CHANGED="$(grep '^changed=' "$OUTPUT_FILE" | cut -d= -f2-)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            RELEASE_EXISTS=true
+          else
+            RELEASE_EXISTS=false
+          fi
+          CHANGED=false
+          if [ "$TAG_CHANGED" = "true" ] || [ "$RELEASE_EXISTS" = "false" ]; then
+            CHANGED=true
+          fi
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "changed=$CHANGED"
+          } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: check-version
+    if: needs.check-version.outputs.changed == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.check-version.outputs.version }}
+      tag: ${{ needs.check-version.outputs.tag }}
+      ref: ${{ github.sha }}

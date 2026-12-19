@@ -115,7 +115,7 @@ export interface QrLoginStart {
   expiresAt: number
 }
 
-export type QrCheckCode = 800 | 801 | 802 | 803 | 502
+export type QrCheckCode = 800 | 801 | 802 | 803 | 502 | 8821
 
 export interface QrCheckResult {
   code: QrCheckCode
