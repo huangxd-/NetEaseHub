@@ -41,9 +41,7 @@
             "deploymentTarget": "16.4"
           },
           "android": {
-            "minSdkVersion": 29,
-            "compileSdkVersion": 36,
-            "targetSdkVersion": 36
+            "minSdkVersion": 29
           }
         }
       ],
